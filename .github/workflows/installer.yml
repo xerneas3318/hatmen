@@ -1,0 +1,48 @@
+name: installer
+on:
+  workflow_dispatch:
+  push:
+    paths: [install.ps1, Install.bat, .github/workflows/installer.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell # Windows PowerShell 5.1, what players have
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up a pretend Steam library
+        run: |
+          $lib = 'C:\Games\Steam Library'
+          New-Item -ItemType Directory -Force "$lib\steamapps\common\HITMAN 3\Retail", 'C:\FakeSteam\steamapps' | Out-Null
+          Copy-Item C:\Windows\System32\where.exe "$lib\steamapps\common\HITMAN 3\Retail\HITMAN3.exe"
+          Set-Content C:\FakeSteam\steamapps\libraryfolders.vdf '"libraryfolders" { "0" { "path" "C:\\FakeSteam" } "1" { "path" "C:\\Games\\Steam Library" } }'
+          New-Item -Force HKCU:\Software\Valve\Steam | Out-Null
+          Set-ItemProperty HKCU:\Software\Valve\Steam SteamPath 'c:/fakesteam'
+      - name: One command (script piped from GitHub, mod from the release)
+        run: |
+          $env:HATMEN_NO_NETWORK = '1'
+          gh api "repos/$env:GITHUB_REPOSITORY/contents/install.ps1?ref=$env:GITHUB_SHA" -H 'Accept: application/vnd.github.raw' | Out-String | iex
+      - name: Check, then update over it
+        run: |
+          $r = 'C:\Games\Steam Library\steamapps\common\HITMAN 3\Retail'
+          foreach ($f in 'dinput8.dll', 'ZHMModSDK.dll', 'mods\Versus.dll', 'mods\versus.ini', 'mods.ini') { if (-not (Test-Path "$r\$f")) { throw "missing $f" } }
+          Set-Content "$r\mods\versus.ini" 'mine'
+          .\install.ps1 -SkipNetwork
+          if ((Get-Content "$r\mods\versus.ini") -ne 'mine') { throw 'settings were overwritten' }
+          if (@(Select-String "$r\mods.ini" -Pattern '^\[versus\]').Count -ne 1) { throw 'mods.ini is wrong' }
+          if (Get-ChildItem $env:TEMP -Filter 'hatmen-*') { throw 'temporary files left' }
+      - name: From the zip, by double-click file
+        run: |
+          gh release download --pattern hatmen.zip --dir zip
+          Expand-Archive zip\hatmen.zip zip\x
+          New-Item -ItemType Directory 'C:\Other Game\Retail' | Out-Null
+          Copy-Item C:\Windows\System32\where.exe 'C:\Other Game\Retail\HITMAN3.exe'
+          $env:GH_TOKEN = ''
+          cmd /c 'zip\x\Install.bat -GameDir "C:\Other Game" -SkipNetwork < nul'
+          if (-not (Test-Path 'C:\Other Game\Retail\mods\Versus.dll')) { throw 'the zip did not install' }

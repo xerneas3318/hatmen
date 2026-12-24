@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.20)
+project(Versus CXX)
+set(CMAKE_CXX_STANDARD 23)
+add_subdirectory(${ZHMMODSDK_DIR} zhmmodsdk)
+add_library(Versus SHARED src/Versus.cpp src/Net.cpp src/Pose.cpp src/NpcSync.cpp src/ActGate.cpp src/Menu.cpp src/Ragdoll.cpp src/Items.cpp src/Trespass.cpp)
+target_link_libraries(Versus PRIVATE ZHMModSDK implot)
+target_include_directories(Versus PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../third_party/DirectX-Headers/include)
+target_link_libraries(Versus PRIVATE ws2_32 userenv ntdll dbghelp bcrypt
+    ${CMAKE_CURRENT_LIST_DIR}/../../versus/host/target/x86_64-pc-windows-msvc/release/versus_host.lib)
+target_compile_definitions(Versus PRIVATE NOMINMAX)

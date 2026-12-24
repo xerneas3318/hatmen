@@ -1,0 +1,15 @@
+[package]
+name = "versus-host"
+version = "0.1.0"
+edition = "2024"
+description = "The Versus match server as a static library, linked into the mod for hosting players"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+versus = { path = "../server" }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+
+[profile.release]
+panic = "unwind"

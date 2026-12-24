@@ -1,0 +1,20 @@
+# Only what is listed here goes into the repository: this folder also holds game files, saves and logs.
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/install.ps1
+!/Install.bat
+!/mods/
+!/scripts/
+!/tools/
+!/versus/
+/mods/*
+!/mods/Versus/
+!/mods/cmake/
+/scripts/old/
+_build/
+target/
+__pycache__/
+*.dll
+*.zip
