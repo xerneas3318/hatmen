@@ -1,4 +1,5 @@
 # Installs the Versus mod for HITMAN World of Assassination on Windows.
+# In PowerShell:  irm https://raw.githubusercontent.com/xerneas3318/hatmen/main/install.ps1 | iex
 # Run it again at any time to update. Options (all optional):
 #   -GameDir "D:\Games\HITMAN 3"   if the game is not found by itself
 #   -SkipNetwork                   do not offer to set up Tailscale
@@ -88,10 +89,7 @@ function Install-Versus {
             $mod = $local # next to this script: the zip was used
         }
         else {
-            $gh = Find-Tool 'gh' (Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe')
-            if (-not $gh) { throw 'GitHub CLI is missing. Use the command from the README, or the zip.' }
-            & $gh release download --repo $Repo --pattern 'hatmen.zip' --dir $temp
-            if ($LASTEXITCODE -ne 0) { throw "Could not download the mod. Were you invited to github.com/$Repo, and did you accept?" }
+            Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest/download/hatmen.zip" -OutFile (Join-Path $temp 'hatmen.zip') -UseBasicParsing
             Expand-Archive -LiteralPath (Join-Path $temp 'hatmen.zip') -DestinationPath (Join-Path $temp 'hatmen')
             $mod = Join-Path $temp 'hatmen\mods'
         }

@@ -7,19 +7,19 @@ Dying to anything else (a guard, a fall) also loses the round.
 ## Install (Windows)
 You need HITMAN World of Assassination (Steam or Epic), version 3.300.1. Close the game first.
 
-**One command:** accept your invitation to this repository, open **PowerShell** from the Start menu and paste:
+**Easiest:** download [Install.bat](https://github.com/xerneas3318/hatmen/releases/latest/download/Install.bat) and double-click it.
+Windows may warn about a file from the internet: choose *More info*, then *Run anyway*.
+
+**Or one command:** open PowerShell from the Start menu and paste:
 
 ```powershell
-winget install -e --id GitHub.cli; $gh="$env:ProgramFiles\GitHub CLI\gh.exe"; & $gh auth login -h github.com -p https -w; & $gh api repos/xerneas3318/hatmen/contents/install.ps1 -H "Accept: application/vnd.github.raw" | Out-String | iex
+irm https://raw.githubusercontent.com/xerneas3318/hatmen/main/install.ps1 | iex
 ```
 
-It asks you to sign in to GitHub (the repository is private), finds the game, installs the mod loader
-([ZHMModSDK](https://github.com/OrfeasZ/ZHMModSDK)) and the mod, and offers to join the match server's Tailscale network.
-Run it again to update.
+Both find the game, install the mod loader ([ZHMModSDK](https://github.com/OrfeasZ/ZHMModSDK)) and the mod, and ask whether
+you want to join the shared match server's network (say no if you host your own matches). Run it again to update.
 
-**Without a GitHub account:** get `hatmen.zip` from someone who has it, extract it and double-click `Install.bat`.
-
-**By hand (also Linux):** extract ZHMModSDK 4.2.1 and this zip's `mods` folder into the game's `Retail` folder, and add a line
+**By hand (also Linux):** extract ZHMModSDK 4.2.1 and the `mods` folder from [hatmen.zip](https://github.com/xerneas3318/hatmen/releases/latest/download/hatmen.zip) into the game's `Retail` folder, and add a line
 `[versus]` to `Retail/mods.ini`. With Proton, set the launch options to `WINEDLLOVERRIDES="dinput8=n,b" %command%`.
 
 **To remove it:** delete `dinput8.dll` from the `Retail` folder. That switches off every mod.

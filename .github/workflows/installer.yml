@@ -13,9 +13,9 @@ jobs:
       run:
         shell: powershell # Windows PowerShell 5.1, what players have
     env:
-      GH_TOKEN: ${{ github.token }}
+      HATMEN_NO_NETWORK: 1 # nobody is there to answer the Tailscale question
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Set up a pretend Steam library
         run: |
           $lib = 'C:\Games\Steam Library'
@@ -24,10 +24,9 @@ jobs:
           Set-Content C:\FakeSteam\steamapps\libraryfolders.vdf '"libraryfolders" { "0" { "path" "C:\\FakeSteam" } "1" { "path" "C:\\Games\\Steam Library" } }'
           New-Item -Force HKCU:\Software\Valve\Steam | Out-Null
           Set-ItemProperty HKCU:\Software\Valve\Steam SteamPath 'c:/fakesteam'
-      - name: One command (script piped from GitHub, mod from the release)
+      - name: One command (script piped from GitHub, mod from the latest release)
         run: |
-          $env:HATMEN_NO_NETWORK = '1'
-          gh api "repos/$env:GITHUB_REPOSITORY/contents/install.ps1?ref=$env:GITHUB_SHA" -H 'Accept: application/vnd.github.raw' | Out-String | iex
+          irm "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/install.ps1" | iex
       - name: Check, then update over it
         run: |
           $r = 'C:\Games\Steam Library\steamapps\common\HITMAN 3\Retail'
@@ -39,10 +38,18 @@ jobs:
           if (Get-ChildItem $env:TEMP -Filter 'hatmen-*') { throw 'temporary files left' }
       - name: From the zip, by double-click file
         run: |
-          gh release download --pattern hatmen.zip --dir zip
+          New-Item -ItemType Directory zip | Out-Null
+          Invoke-WebRequest -UseBasicParsing "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download/hatmen.zip" -OutFile zip\hatmen.zip
           Expand-Archive zip\hatmen.zip zip\x
           New-Item -ItemType Directory 'C:\Other Game\Retail' | Out-Null
           Copy-Item C:\Windows\System32\where.exe 'C:\Other Game\Retail\HITMAN3.exe'
-          $env:GH_TOKEN = ''
-          cmd /c 'zip\x\Install.bat -GameDir "C:\Other Game" -SkipNetwork < nul'
+          cmd /c 'zip\x\Install.bat -GameDir "C:\Other Game" < nul'
           if (-not (Test-Path 'C:\Other Game\Retail\mods\Versus.dll')) { throw 'the zip did not install' }
+      - name: Install.bat on its own
+        run: |
+          $r = 'C:\Games\Steam Library\steamapps\common\HITMAN 3\Retail'
+          Remove-Item "$r\mods\Versus.dll"
+          New-Item -ItemType Directory C:\Downloads | Out-Null
+          Copy-Item Install.bat C:\Downloads
+          cmd /c 'C:\Downloads\Install.bat < nul'
+          if (-not (Test-Path "$r\mods\Versus.dll")) { throw 'Install.bat alone did not install' }
