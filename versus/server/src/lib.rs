@@ -111,7 +111,8 @@ pub enum Msg {
     Start,
     Rooms(Vec<RoomInfo>),
     Room(Option<RoomState>),
-    Load { map: String },
+    /// `seed` is the round's and `slot` the player's own: together they choose different starting places.
+    Load { map: String, seed: u32, slot: u8 },
     /// Everyone is in the level; eliminations count after this many seconds.
     Go { seconds: u8 },
 }
@@ -285,8 +286,10 @@ impl Msg {
                 }
                 26
             }
-            Msg::Load { map } => {
+            Msg::Load { map, seed, slot } => {
                 put_name(&mut p, map);
+                p.extend_from_slice(&seed.to_le_bytes());
+                p.push(*slot);
                 27
             }
             Msg::Go { seconds } => {
@@ -365,7 +368,10 @@ impl Msg {
                 }
                 Msg::Room(Some(RoomState { id, host, map, playing, players }))
             }
-            27 => Msg::Load { map: get_name(b)? },
+            27 => {
+                let mut r = Reader(b);
+                Msg::Load { map: r.name()?, seed: r.u32()?, slot: r.u8()? }
+            }
             28 => Msg::Go { seconds: *b.first()? },
             14 => Msg::PeerNpcDown { id: u32_at(b, 0)?, data: b.get(4..)?.to_vec() },
             _ => return None,
@@ -435,7 +441,7 @@ mod tests {
             Msg::Rooms(vec![]),
             Msg::Room(None),
             Msg::Room(Some(RoomState { id: 1, host: 2, map: "m".into(), playing: false, players: vec![(2, "a".into(), true), (3, "".into(), false)] })),
-            Msg::Load { map: "x".into() },
+            Msg::Load { map: "x".into(), seed: 0x12345678, slot: 1 },
             Msg::Go { seconds: 5 },
             Msg::NpcDown(vec![9; 9]),
             Msg::PeerNpcDown { id: 2, data: vec![9; 9] },

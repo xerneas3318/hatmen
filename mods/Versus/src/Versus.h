@@ -20,6 +20,7 @@
 #include "Net.h"
 #include "NpcSync.h"
 #include "Snapshots.h"
+#include "Starts.h"
 
 struct SGameUpdateEvent;
 class ZGlobalOutfitKit;
@@ -72,7 +73,7 @@ private:
     void Connect();
     void HostHere();
     void LeaveMatch();
-    void LoadLevel(const std::string& p_Map);
+    void LoadLevel(const std::string& p_Map, const versus::Start* p_Start);
     bool InMatch();
     bool IsMatchLevel();
     bool IsSceneRunning() const;
@@ -182,6 +183,7 @@ private:
     TEntityRef<IItem> m_ShownItem;
 
     std::string m_LoadMap;
+    const versus::Start* m_LoadStart = nullptr; // where to start there; nullptr = the usual place
     bool m_Scattered = false; // starting points were handed out in this level
     std::atomic<double> m_LiveAt = -1; // when eliminations start to count
     double m_LastHoldSent = -1;

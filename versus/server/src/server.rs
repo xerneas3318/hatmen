@@ -27,6 +27,8 @@ struct Client {
     pending: Arc<AtomicUsize>,
     joined: bool,
     room: Option<u32>,
+    /// Which of the round's starting places is theirs; no two players in a match have the same.
+    slot: u8,
     /// In the level and not eliminated.
     alive: bool,
     in_level: bool,
@@ -44,6 +46,8 @@ struct Room {
     map: String,
     players: Vec<u32>, // in order of joining
     playing: bool,
+    /// Chosen anew for every round; decides the starting places.
+    seed: u32,
     /// Eliminations count from this moment; None while waiting for players to load.
     live_at: Option<Instant>,
 }
@@ -137,9 +141,11 @@ impl State {
     fn enter(&mut self, id: u32, room: u32) {
         let name = self.clients[&id].name.clone();
         let present = self.rooms[&room].players.clone();
+        let slot = (0..).find(|s| present.iter().all(|p| self.clients[p].slot != *s)).unwrap();
         self.rooms.get_mut(&room).unwrap().players.push(id);
         let c = self.clients.get_mut(&id).unwrap();
         c.room = Some(room);
+        c.slot = slot;
         c.alive = false;
         c.in_level = false;
         for p in present {
@@ -150,7 +156,8 @@ impl State {
         if self.rooms[&room].playing {
             // Joining a match that is under way: load the level right away.
             self.rooms.get_mut(&room).unwrap().live_at = None;
-            self.send(id, &Msg::Load { map: self.rooms[&room].map.clone() });
+            let r = &self.rooms[&room];
+            self.send(id, &Msg::Load { map: r.map.clone(), seed: r.seed, slot });
         }
     }
 
@@ -193,6 +200,13 @@ impl State {
     }
 }
 
+/// Never 0, which the mod takes as "no seed".
+fn random_seed() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    // std seeds every RandomState differently
+    (std::collections::hash_map::RandomState::new().build_hasher().finish() as u32).max(1)
+}
+
 fn handle_msg(shared: &Shared, id: u32, msg: Msg) -> bool {
     let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
     let m = &mut *guard;
@@ -224,7 +238,7 @@ fn handle_msg(shared: &Shared, id: u32, msg: Msg) -> bool {
             m.next_room += 1;
             let room = m.next_room;
             log(format!("#{id} opened match {room} on {map}"));
-            m.rooms.insert(room, Room { host: id, map, players: Vec::new(), playing: false, live_at: None });
+            m.rooms.insert(room, Room { host: id, map, players: Vec::new(), playing: false, seed: 0, live_at: None });
             m.enter(id, room);
             m.send_list();
         }
@@ -251,14 +265,17 @@ fn handle_msg(shared: &Shared, id: u32, msg: Msg) -> bool {
             let r = m.rooms.get_mut(&room).unwrap();
             r.playing = true;
             r.live_at = None;
-            let (map, players) = (r.map.clone(), r.players.clone());
+            r.seed = random_seed();
+            let (map, seed, players) = (r.map.clone(), r.seed, r.players.clone());
             for p in &players {
                 let c = m.clients.get_mut(p).unwrap();
                 (c.alive, c.in_level) = (false, false);
             }
             log(format!("match {room} starts on {map} with {} player(s)", players.len()));
             m.send_room(room);
-            m.to_room(room, &Msg::Load { map });
+            for p in &players {
+                m.send(*p, &Msg::Load { map: map.clone(), seed, slot: m.clients[p].slot });
+            }
             m.send_list();
         }
         (Msg::Ready, Some(room)) => {
@@ -326,7 +343,7 @@ async fn serve(shared: Shared, sock: TcpStream) {
         let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
         m.next_client += 1;
         let id = m.next_client;
-        let c = Client { name: String::new(), tx, pending: pending.clone(), joined: false, room: None, alive: false, in_level: false };
+        let c = Client { name: String::new(), tx, pending: pending.clone(), joined: false, room: None, slot: 0, alive: false, in_level: false };
         m.clients.insert(id, c);
         id
     };
@@ -451,9 +468,10 @@ mod tests {
         b.say(Msg::Start).await;
         a.say(Msg::SetMap { map: "sapienza".into() }).await;
         a.say(Msg::Start).await;
-        for p in [&mut a, &mut b] {
-            assert_eq!(p.until(|m| matches!(m, Msg::Load { .. })).await, Msg::Load { map: "sapienza".into() });
-        }
+        // Everybody gets the round's seed and a slot of their own.
+        let Msg::Load { map, seed, slot: 0 } = a.until(|m| matches!(m, Msg::Load { .. })).await else { panic!() };
+        assert!(map == "sapienza" && seed != 0);
+        assert_eq!(b.until(|m| matches!(m, Msg::Load { .. })).await, Msg::Load { map, seed, slot: 1 });
 
         // The round begins when both are in the level; early kills don't count.
         a.say(Msg::Ready).await;
@@ -482,6 +500,11 @@ mod tests {
         drop(a);
         b.until(|m| *m == Msg::PeerLeft { id: 1 }).await;
         b.until(|m| matches!(m, Msg::Room(Some(r)) if r.host == 2 && r.players.len() == 1)).await;
+
+        // Whoever takes the free place gets the free slot, not the one of the player who stayed.
+        c.say(Msg::Join { room: list[0].id }).await;
+        assert_eq!(c.until(|m| matches!(m, Msg::Load { .. })).await, Msg::Load { map: "sapienza".into(), seed, slot: 0 });
+        c.say(Msg::Leave).await;
         b.say(Msg::Leave).await;
         b.until(|m| *m == Msg::Rooms(vec![])).await;
     }

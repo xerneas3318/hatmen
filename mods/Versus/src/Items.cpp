@@ -19,14 +19,27 @@
 
 namespace {
 
-const ZRepositoryID kLoadout[] = {
-    ZRepositoryID("73875794-5a86-410e-84a4-1b5b2f7e5a54"), // ICA19, silenced
-    ZRepositoryID("1a11a060-358c-4054-98ec-d3491af1d7c6"), // fiber wire
-    ZRepositoryID("dda002e9-02b1-4208-82a5-cf059f3c79cf"), // coin
+const char* const kLoadout[] = {
+    "73875794-5a86-410e-84a4-1b5b2f7e5a54", // ICA19, silenced
+    "1a11a060-358c-4054-98ec-d3491af1d7c6", // fiber wire
+    "dda002e9-02b1-4208-82a5-cf059f3c79cf", // coin
 };
+
+bool IsItem(const ZDynamicObject& p_Object) {
+    const auto* s_Entries = p_Object.As<TArray<SDynamicObjectKeyValuePair>>();
+    if (!s_Entries) return false;
+    for (const auto& e : *s_Entries)
+        if (e.sKey == "ItemType") return true;
+    return false;
+}
 
 // The repository lists every item in the game. An id from the other player is only used if it is in there.
 bool IsKnownItem(const ZRepositoryID& p_Id) {
+#ifdef __APPLE__
+    const auto s_Find = mac::Engine<const ZDynamicObject* (*)(void*, const ZRepositoryID&)>(kZRepositoryManager_GetPackedData);
+    const auto* s_Object = s_Find(mac::Engine<void*>(kRepositoryManager), p_Id);
+    return s_Object && IsItem(*s_Object);
+#else
     using Repository = THashMap<ZRepositoryID, ZDynamicObject, TDefaultHashMapPolicy<ZRepositoryID>>;
     static TResourcePtr<ZTemplateEntityFactory> s_Resource;
     if (s_Resource.m_nResourceIndex.val == -1)
@@ -35,22 +48,22 @@ bool IsKnownItem(const ZRepositoryID& p_Id) {
     const auto* s_Repository = static_cast<Repository*>(s_Resource.GetResourceData());
     if (!s_Repository) return false;
     for (const auto& [id, object] : *s_Repository) {
-        if (!(id == p_Id)) continue;
-        auto* s_Entries = object.As<TArray<SDynamicObjectKeyValuePair>>();
-        if (!s_Entries) return false;
-        for (const auto& e : *s_Entries)
-            if (e.sKey == "ItemType") return true;
-        return false;
+        if (id == p_Id) return IsItem(object);
     }
     return false;
+#endif
 }
 
 // Takes an item out of the level (0x140defa60 in 3.300.1: unlinks it from m_aItems and frees its entity). The SDK's
 // ZWorldInventory_DestroyItem pattern does not match this game version, so calling that does nothing.
 bool DestroyItem(const ZEntityRef& p_Item) {
     using Destroy_t = void (*)(ZWorldInventory*, TEntityRef<IItemBase>*);
+#ifdef __APPLE__
+    const auto s_Destroy = mac::Engine<Destroy_t>(kZWorldInventory_DestroyItem);
+#else
     static const auto s_Destroy = reinterpret_cast<Destroy_t>(scan::FindPattern(
         "48 8B C4 41 54 48 83 EC ?? 48 89 58 18 4C 8B E2 4C 89 68 D8 4C 8B E9 48 8B 4A 08"));
+#endif
     TEntityRef<IItemBase> s_Item(p_Item); // the engine clears it
     if (!s_Destroy || !s_Item.m_pInterfaceRef) return false;
     s_Destroy(Globals::WorldInventory, &s_Item);
@@ -74,7 +87,8 @@ void Versus::GiveLoadout() {
     auto* s_Container = s_Character ? s_Character->m_rSubcontrollerContainer.m_pInterfaceRef : nullptr;
     if (!s_Container || s_Container->m_aReferencedControllers.size() < 7) return Log("no inventory to put a loadout in");
     auto* s_Inventory = static_cast<ZCharacterSubcontrollerInventory*>(s_Container->m_aReferencedControllers[6].m_pInterfaceRef);
-    for (const auto& id : kLoadout) {
+    for (const char* s_Item : kLoadout) {
+        const ZRepositoryID id { ZString(std::string_view(s_Item)) }; // not a global: that would need the engine before it has started
         if (!IsKnownItem(id)) {
             Log(std::string("loadout: no such item ") + id.ToString().c_str());
             continue;

@@ -47,6 +47,15 @@ struct Reader {
     }
 };
 
+#ifdef __APPLE__
+// select() can't handle descriptors above 1023, and the game has many files open. Like it: > 0 ready, 0 time is up.
+int WaitFor(SOCKET p_Socket, bool p_Write, int p_Milliseconds) {
+    pollfd p { p_Socket, static_cast<short>(p_Write ? POLLOUT : POLLIN), 0 };
+    const int n = poll(&p, 1, p_Milliseconds);
+    return n < 0 && errno == EINTR ? 0 : n;
+}
+#endif
+
 // connect() with a time limit that also gives up when the client is being stopped.
 bool ConnectWithin(SOCKET p_Socket, const sockaddr* p_Addr, int p_Len, const std::atomic<bool>& p_Running) {
     u_long s_NonBlocking = 1, s_Blocking = 0;
@@ -54,6 +63,14 @@ bool ConnectWithin(SOCKET p_Socket, const sockaddr* p_Addr, int p_Len, const std
     bool s_Ok = connect(p_Socket, p_Addr, p_Len) == 0;
     if (!s_Ok && WSAGetLastError() == WSAEWOULDBLOCK) {
         for (int i = 0; i < 50 && p_Running; ++i) {
+#ifdef __APPLE__
+            if (WaitFor(p_Socket, true, 100) > 0) {
+                int s_Error = 0;
+                socklen_t s_Size = sizeof(s_Error);
+                s_Ok = getsockopt(p_Socket, SOL_SOCKET, SO_ERROR, &s_Error, &s_Size) == 0 && s_Error == 0;
+                break;
+            }
+#else
             fd_set s_Write, s_Error;
             FD_ZERO(&s_Write);
             FD_ZERO(&s_Error);
@@ -64,6 +81,7 @@ bool ConnectWithin(SOCKET p_Socket, const sockaddr* p_Addr, int p_Len, const std
                 s_Ok = FD_ISSET(p_Socket, &s_Write) && !FD_ISSET(p_Socket, &s_Error);
                 break;
             }
+#endif
         }
     }
     ioctlsocket(p_Socket, FIONBIO, &s_Blocking);
@@ -242,6 +260,8 @@ bool NetClient::ParseFrame(const uint8_t* p_Body, size_t p_Len) {
             Reader r { b, n };
             s_Msg.name = r.Str();
             if (!r.ok) return false;
+            s_Msg.a = r.U32(); // seed; 0 from servers before 1.1
+            s_Msg.b = r.U8(); // slot
             break;
         }
         case MsgType::Go:
@@ -306,6 +326,10 @@ void NetClient::Run() {
         }
 
         BOOL s_NoDelay = TRUE;
+#ifdef __APPLE__
+        const int s_NoSignal = 1; // a lost connection is an error, not a reason to end the game
+        setsockopt(s_Socket, SOL_SOCKET, SO_NOSIGPIPE, &s_NoSignal, sizeof(s_NoSignal));
+#endif
         setsockopt(s_Socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&s_NoDelay), sizeof(s_NoDelay));
         Logger::Info("[Versus] Connected to {}:{}", m_Host, m_Port);
 
@@ -347,11 +371,15 @@ void NetClient::Run() {
             if (!s_Ok) break;
 
             // Wait up to 10ms for incoming data.
+#ifdef __APPLE__
+            const int s_Ready = WaitFor(s_Socket, false, 10);
+#else
             fd_set s_ReadSet;
             FD_ZERO(&s_ReadSet);
             FD_SET(s_Socket, &s_ReadSet);
             timeval s_Timeout { 0, 10000 };
             const int s_Ready = select(0, &s_ReadSet, nullptr, nullptr, &s_Timeout);
+#endif
             if (s_Ready < 0) break;
             if (s_Ready == 0) continue;
 

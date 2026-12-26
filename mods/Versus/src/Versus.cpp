@@ -20,7 +20,9 @@
 #include "Pose.h"
 #include "ActGate.h"
 #include "Host.h"
+#ifndef __APPLE__
 #include "CrashLog.h"
+#endif
 
 #include "Functions.h"
 #include "Globals.h"
@@ -87,8 +89,20 @@ constexpr const char* kSetHitPointsPattern =
     "0F 28 D1 48 8B F1 E8 ?? ?? ?? ?? 0F 10 8E 28 02 00 00";
 
 SetHitPoints_t FindSetHitPoints() {
+#ifdef __APPLE__
+    return mac::Engine<SetHitPoints_t>(kZHM5Health_SetHitPoints);
+#else
     static SetHitPoints_t s_Fn = reinterpret_cast<SetHitPoints_t>(scan::FindPattern(kSetHitPointsPattern));
     return s_Fn;
+#endif
+}
+
+float HitPoints(const ZHM5Health* p_Health) {
+#ifdef __APPLE__
+    return mac::HitPoints(p_Health);
+#else
+    return Functions::ZHM5Health_GetHP->Call(p_Health);
+#endif
 }
 
 // Changes only a character's visible body (0x140e26200 in 3.300.1); ZActor::SetOutfit calls it with
@@ -100,8 +114,12 @@ constexpr const char* kSetBodyPattern =
     "48 8B DA 8B 51 68 48 8B F9 48 C1 E2 20 48 C1 E6 20";
 
 SetBody_t FindSetBody() {
+#ifdef __APPLE__
+    return mac::Engine<SetBody_t>(kZOutfitController_SetResource);
+#else
     static auto s_Fn = reinterpret_cast<SetBody_t>(scan::FindPattern(kSetBodyPattern));
     return s_Fn;
+#endif
 }
 
 bool SetLook(ZActor* p_Actor, const ZRuntimeResourceID& p_Model) {
@@ -166,6 +184,9 @@ Versus::~Versus() {
 }
 
 void Versus::Log(const std::string& p_Line) {
+#ifdef __APPLE__
+    mac::Log(p_Line);
+#else
     static std::mutex s_Mutex;
     static std::ofstream s_File("versus.log", std::ios::app);
     std::scoped_lock s_Lock(s_Mutex);
@@ -173,6 +194,7 @@ void Versus::Log(const std::string& p_Line) {
     const auto s_Ms = std::chrono::duration_cast<std::chrono::milliseconds>(s_Now).count();
     s_File << '[' << s_Ms / 1000 << '.' << s_Ms % 1000 << "] " << p_Line << std::endl;
     Logger::Info("[Versus] {}", p_Line);
+#endif
 }
 
 void Versus::Init() {
@@ -182,7 +204,9 @@ void Versus::Init() {
 void Versus::OnEngineInitialized() {
     m_NpcSync.log = [this](const std::string& l) { Log(l); };
     m_Debug = GetSettingBool("debug", "enabled", false);
+#ifndef __APPLE__
     if (m_Debug) crashlog::Install();
+#endif
 
     Log(std::string("SetHitPoints ") + (FindSetHitPoints() ? "found" : "NOT found"));
     Log("engine initialized; press F5 for the Versus menu");
@@ -202,8 +226,12 @@ void Versus::OnEngineInitialized() {
 bool Versus::IsInScene() const {
     if (!Globals::Hitman5Module || !Globals::Hitman5Module->m_pEntitySceneContext) return false;
     if (!Globals::Hitman5Module->m_pEntitySceneContext->m_pScene) return false;
+#ifdef __APPLE__
+    if (Globals::Hitman5Module->m_pEntitySceneContext->m_LoadingStage != ESceneLoadingStage::eLoading_ScenePlaying) return false;
+#else
     if (!Globals::ApplicationEngineWin32 || !*Globals::ApplicationEngineWin32) return false;
     if (!(*Globals::ApplicationEngineWin32)->m_bSceneLoaded) return false;
+#endif
     return static_cast<bool>(SDK()->GetLocalPlayer());
 }
 
@@ -285,7 +313,7 @@ void Versus::FillLocalState(PlayerState& p_State) {
     }
 
     bool s_Alive = !m_LocalDead;
-    if (s_Hitman5->m_pHealth && cheatprotect::Get<float>(&s_Hitman5->m_pHealth->m_fHitPoints) <= 0.f) s_Alive = false;
+    if (s_Hitman5->m_pHealth && HitPoints(s_Hitman5->m_pHealth) <= 0.f) s_Alive = false;
     p_State.flags = kFlagInScene | (s_Alive ? kFlagAlive : 0);
     p_State.standin = m_StandinId;
     p_State.time = static_cast<uint32_t>(Now() * 1000.0);
@@ -318,10 +346,11 @@ void Versus::HandleMessage(const InMsg& p_Msg) {
         }
         case MsgType::Load:
             m_LoadMap = p_Msg.name; // done in OnAlwaysUpdate, outside message handling
+            m_LoadStart = p_Msg.a ? PickStart(p_Msg.name.c_str(), p_Msg.a, p_Msg.b) : nullptr;
             break;
         case MsgType::Go:
             m_LiveAt = Now() + p_Msg.a;
-            if (m_InScene && !m_Scattered && m_MyId > m_PeerId && m_PeerId) Scatter();
+            if (m_InScene && !m_Scattered && !m_LoadStart && m_MyId > m_PeerId && m_PeerId) Scatter();
             if (!m_Scattered) GiveLoadout();
             m_Scattered = true;
             Log("everyone is in; the hunt begins in " + std::to_string(p_Msg.a) + " s");
@@ -441,7 +470,14 @@ void Versus::AdoptProxy(const TEntityRef<ZActor>& p_Actor, const std::string& p_
     m_ProxyRedressed = false;
     actgate::Hold(p_Actor.m_pInterfaceRef, true); // a player is its brain now
     // Let the proxy render in whatever room the other player is in (like the SDK's Hitmen prototype).
+#ifdef __APPLE__
+    if (auto* sp = SpatialOf(m_Proxy)) {
+        sp->m_eRoomBehaviour = ZSpatialEntity::ERoomBehaviour::ROOM_DYNAMIC;
+        mac::Engine<void (*)(ZSpatialEntity*)>(kZSpatialEntity_OnRoomBehaviourChanged)(sp);
+    }
+#else
     m_Proxy.m_entityRef.SetProperty("m_eRoomBehaviour", ZSpatialEntity::ERoomBehaviour::ROOM_DYNAMIC);
+#endif
     if (m_Debug) {
         char l[96];
         std::snprintf(l, sizeof(l), "debug: hitman %p standin %p", (void*) SDK()->GetLocalPlayer().m_pInterfaceRef, (void*) p_Actor.m_pInterfaceRef);
@@ -467,7 +503,7 @@ static bool IsEnforcer(const ZActor* p_Actor) {
         (s_Outfit && s_Outfit->m_eActorType != EActorType::eAT_Civilian);
 }
 
-// Both players enter the level at the same spot. The one with the higher id starts among the guests a
+// With a server that does not hand out starting places, both enter the level at the same spot. The one with the higher id starts among the guests a
 // little way off instead: where a civilian on the same floor is standing.
 void Versus::MovePlayer(const SMatrix& p_To) {
     const auto s_Me = SDK()->GetLocalPlayer();
@@ -740,7 +776,7 @@ void Versus::KillLocalPlayer() {
         return;
     }
     ZHM5Health* s_Health = s_Hitman.m_pInterfaceRef->m_pHealth;
-    const float s_Before = Functions::ZHM5Health_GetHP->Call(s_Health);
+    const float s_Before = HitPoints(s_Health);
     if (const auto s_SetHitPoints = FindSetHitPoints()) {
         // The game's own setter: runs the normal death logic at 0 HP.
         s_SetHitPoints(s_Health, 0.f);
@@ -749,10 +785,12 @@ void Versus::KillLocalPlayer() {
         // Fallback: write the value directly (the SDK's TCheatProtect::Set miscompiles at -O2, so
         // use our byte-exact version). This zeroes HP but does not trigger death by itself.
         Log("KillLocalPlayer: SetHitPoints pattern not found, writing HP directly");
+#ifndef __APPLE__
         cheatprotect::Set<float>(&s_Health->m_fHitPoints, 0.f);
+#endif
     }
     Log("KillLocalPlayer: hp " + std::to_string(s_Before) + " -> " +
-        std::to_string(Functions::ZHM5Health_GetHP->Call(s_Health)) + " (game getter)");
+        std::to_string(HitPoints(s_Health)) + " (game getter)");
 }
 
 // Attacker's side: show the victim how he is being held, straight from our own animation.
@@ -885,6 +923,7 @@ void Versus::RunDebugCommands() {
             continue;
         }
         if (c == "die") { KillLocalPlayer(); continue; }
+#ifndef __APPLE__
         if (c == "camera") { // where the camera objects keep world positions near 47
             const auto s_Eye = Functions::GetCurrentCamera->Call()->GetObjectToWorldMatrix().Trans;
             auto s_Scan = [&](const char* p_Name, const void* p_Object, size_t p_Size) {
@@ -908,6 +947,7 @@ void Versus::RunDebugCommands() {
             s_Scan("current", Functions::GetCurrentCamera->Call(), 0x6000);
             continue;
         }
+#endif
         if (c == "proxy" && m_Proxy) {
             const ZActor* a = m_Proxy.m_pInterfaceRef;
             char l[200];
@@ -917,6 +957,14 @@ void Versus::RunDebugCommands() {
             continue;
         }
         if (c == "scatter") { Scatter(); continue; }
+        if (c.starts_with("start ")) { // start <map> <n>: load that level at the n-th place in its list
+            char s_Name[32] = "";
+            int n = 0;
+            std::sscanf(c.c_str(), "start %31s %d", s_Name, &n);
+            for (const Start& s : kStarts)
+                if (std::strcmp(s.map, s_Name) == 0 && n-- == 0) { m_LoadMap = s_Name; m_LoadStart = &s; }
+            continue;
+        }
         if (c == "items") {
             const auto& s_Items = WorldItems();
             size_t s_Owned = 0, s_Typed = 0;

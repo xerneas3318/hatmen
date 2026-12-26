@@ -165,7 +165,7 @@ async fn main() -> std::io::Result<()> {
                             println!("bot: joining {}'s match on {}", r.host, r.map);
                             write_msg(&mut wr, &Msg::Join { room: r.id }).await?;
                         },
-                        Msg::Load { map } => { println!("bot: loading {map}"); write_msg(&mut wr, &Msg::Ready).await?; }
+                        Msg::Load { map, slot, .. } => { println!("bot: loading {map}, starting place {slot}"); write_msg(&mut wr, &Msg::Ready).await?; }
                         Msg::Go { seconds } => println!("bot: round starts in {seconds} s"),
                         Msg::PeerHeld { from, data } => {
                             held_frames += 1;

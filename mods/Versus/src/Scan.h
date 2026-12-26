@@ -3,6 +3,12 @@
 // Minimal code-pattern scanner over the game executable's executable sections.
 // Pattern syntax: "40 55 ?? 57" (hex bytes, ?? = wildcard).
 
+#ifdef __APPLE__
+// The Mac version is made for one exact game build and knows its addresses.
+#include "Mac.h"
+#include "../_gen/Symbols.inc"
+#else
+
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 
@@ -40,3 +46,5 @@ inline uintptr_t FindPattern(const std::string& p_Pattern) {
 }
 
 } // namespace scan
+
+#endif

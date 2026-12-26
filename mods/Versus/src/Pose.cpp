@@ -13,6 +13,10 @@
 #include <string_view>
 #include <unordered_map>
 
+#ifdef __APPLE__
+#include "Mac.h"
+#endif
+
 namespace pose {
 namespace {
 
@@ -30,14 +34,22 @@ T At(const void* p_Base, size_t p_Offset) {
 }
 
 // Layouts verified against HITMAN 3.300.1.
+#ifdef __APPLE__
+constexpr size_t kSlot = 2; // destructors take two entries there
+#else
 constexpr size_t kSlot = 1;
+#endif
 constexpr size_t kCharacterAnimator = 0x80; // ZHM5BaseCharacter -> ZHM5Animator*
 constexpr size_t kAnimatorIba = 0x18;       // ZHM5Animator -> IBoneAnimator
 constexpr size_t kIbaBoneData = 0x80;       // that IBoneAnimator -> ZAnimationBoneData*
 constexpr size_t kPoseBones = 0x08, kPoseCount = 0x10;
 constexpr size_t kDataDefs = 0x20, kDataCount = 0xB0, kDefSize = 64, kDefName = 28, kDefNameLen = 34;
 
+#ifdef __APPLE__
+using UpdateBones_t = void (*)(void*, void*, void*, mac::Matrix, uint64_t, uint64_t, uint64_t); // the matrix travels in v0-v3
+#else
 using UpdateBones_t = void (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t);
+#endif
 void** g_Vtable = nullptr;
 UpdateBones_t g_Original = nullptr;
 
@@ -54,6 +66,9 @@ std::unordered_map<Key, std::shared_ptr<const Pose>> g_Puppets;
 std::atomic<uint64_t> g_Applied = 0;
 
 bool InGameModule(const void* p_Ptr) {
+#ifdef __APPLE__
+    return mac::InGame(p_Ptr);
+#else
     static const auto s_Base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     static const size_t s_Size = [] {
         const auto* d = reinterpret_cast<const IMAGE_DOS_HEADER*>(s_Base);
@@ -62,6 +77,7 @@ bool InGameModule(const void* p_Ptr) {
     }();
     const auto p = reinterpret_cast<uintptr_t>(p_Ptr);
     return p >= s_Base && p < s_Base + s_Size;
+#endif
 }
 
 std::shared_ptr<const BoneMap> MapFor(const void* p_BoneData) {
@@ -92,8 +108,13 @@ const size_t kPelvis = [] {
     return size_t(0);
 }();
 
+#ifdef __APPLE__
+void Detour(void* th, void* p_BoneData, void* p_Pose, mac::Matrix w, uint64_t a, uint64_t b, uint64_t c) {
+    g_Original(th, p_BoneData, p_Pose, w, a, b, c);
+#else
 void Detour(void* th, void* p_BoneData, void* p_Pose, void* w, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     g_Original(th, p_BoneData, p_Pose, w, a, b, c, d);
+#endif
     if (!p_BoneData || !p_Pose) return;
 
     std::shared_ptr<const Pose> s_Puppet;
@@ -127,11 +148,15 @@ void Detour(void* th, void* p_BoneData, void* p_Pose, void* w, uint64_t a, uint6
 }
 
 bool PatchSlot(void* p_Value) {
+#ifdef __APPLE__
+    return mac::WriteData(&g_Vtable[kSlot], &p_Value, sizeof(p_Value));
+#else
     DWORD s_Old;
     if (!VirtualProtect(&g_Vtable[kSlot], sizeof(void*), PAGE_READWRITE, &s_Old)) return false;
     InterlockedExchangePointer(&g_Vtable[kSlot], p_Value);
     VirtualProtect(&g_Vtable[kSlot], sizeof(void*), s_Old, &s_Old);
     return true;
+#endif
 }
 
 constexpr float kRange = 0.70710678f;

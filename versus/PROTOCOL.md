@@ -53,7 +53,7 @@ u8 flags (bit0: a `WirePose` follows, bit1: it is reacting to the sender). Each 
 | 24 | START       | c→s | (empty; room host only)                         |
 | 25 | ROOMS       | s→c | u8 n, per room: u32 id, host name, map name, u8 players, u8 max, u8 playing |
 | 26 | ROOM        | s→c | empty = not in a room; else u32 id, u32 host_id, map name, u8 playing, u8 n, per player: u32 id, name, u8 in level |
-| 27 | LOAD        | s→c | map name: load this level now                   |
+| 27 | LOAD        | s→c | map name, u32 seed, u8 slot: load this level now |
 | 28 | GO          | s→c | u8 seconds until the hunt begins                |
 
 Names are u8 length + bytes.
@@ -62,6 +62,8 @@ Server rules:
 - Clients choose a room (at most 64 rooms, 2 players each). Everything is relayed only within the room.
 - START sends LOAD to the room. Once everyone is READY, GO starts a 5 second countdown. Joining a room that is already
   playing sends LOAD to the newcomer.
+- The seed is new for every round and never 0; every player in a room has a different slot. The mod shuffles the level's starting
+  locations with the seed and takes the entry of its slot (`Starts.h`), so no two players start in the same place.
 - KILL is accepted only after the countdown, from a living player about another living player in the same room.
   The victim gets DIED, everyone gets MATCH_OVER.
 - Dying to anything else (STATE without the alive flag while in a scene) also loses the round.

@@ -19,6 +19,7 @@
 
 #include <Glacier/SGameUpdateEvent.h>
 #include <Glacier/ZApplicationEngineWin32.h>
+#include <Glacier/ZContract.h>
 #include <Glacier/ZGameContext.h>
 #include <Glacier/ZGameLoopManager.h>
 #include <Glacier/ZHitman5.h>
@@ -32,6 +33,13 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 constexpr int kMenuKey = VK_F5;
+#ifdef __APPLE__
+#define VERSUS_KEY "fn + F5"
+#define VERSUS_COMPUTER "Mac"
+#else
+#define VERSUS_KEY "F5"
+#define VERSUS_COMPUTER "PC"
+#endif
 
 void Copy(char* p_To, size_t p_Size, const char* p_From) { std::snprintf(p_To, p_Size, "%s", p_From); }
 
@@ -120,14 +128,21 @@ bool Versus::IsMatchLevel() {
     return s_Context && s_Map && m_Lobby.room.playing && SameText(s_Context->m_SceneInitParameters.m_SceneResource.c_str(), s_Map->scene);
 }
 
-void Versus::LoadLevel(const std::string& p_Map) {
+void Versus::LoadLevel(const std::string& p_Map, const Start* p_Start) {
     const Map* s_Map = FindMap(p_Map.c_str());
     auto* s_Context = SceneContext();
     if (!s_Map || !s_Context) {
         Log("can't load map '" + p_Map + "'");
         return;
     }
-    Log("loading " + std::string(s_Map->name));
+    Log("loading " + std::string(s_Map->name) + (p_Start ? std::string(", starting at: ") + p_Start->name : ""));
+    // As the game's own planning does: when the level starts, the ZHeroSpawn with this id places 47, and he wears the disguise.
+    if (Globals::ContractsManager) {
+        auto s_Id = [](const char* p_Text) { return p_Text ? ZRepositoryID { ZString(std::string_view(p_Text)) } : ZRepositoryID {}; };
+        auto& s_Contract = Globals::ContractsManager->m_contractContext;
+        s_Contract.m_EnabledEntranceId = s_Id(p_Start ? p_Start->id : nullptr);
+        s_Contract.m_StartupDisguiseId = s_Id(p_Start ? p_Start->outfit : nullptr);
+    }
     SSceneInitParameters s_Parameters {};
     s_Parameters.m_SceneResource = ZString::AllocateFromCStr(s_Map->scene);
     s_Parameters.m_bStartGame = true;
@@ -141,8 +156,11 @@ void Versus::LoadLevel(const std::string& p_Map) {
 // Is some scene (a level or the main menu) fully loaded and running?
 bool Versus::IsSceneRunning() const {
     auto* s_Context = SceneContext();
-    return s_Context && s_Context->m_pScene && s_Context->m_LoadingStage == ESceneLoadingStage::eLoading_ScenePlaying &&
-        Globals::ApplicationEngineWin32 && *Globals::ApplicationEngineWin32 && (*Globals::ApplicationEngineWin32)->m_bSceneLoaded;
+    return s_Context && s_Context->m_pScene && s_Context->m_LoadingStage == ESceneLoadingStage::eLoading_ScenePlaying
+#ifndef __APPLE__
+        && Globals::ApplicationEngineWin32 && *Globals::ApplicationEngineWin32 && (*Globals::ApplicationEngineWin32)->m_bSceneLoaded
+#endif
+        ;
 }
 
 // Runs every frame, also in menus and while paused.
@@ -180,7 +198,7 @@ void Versus::OnAlwaysUpdate(const SGameUpdateEvent&) {
     if (!m_LoadMap.empty() && IsSceneRunning()) {
         const std::string s_Map = std::exchange(m_LoadMap, {});
         SetMenuOpen(false);
-        LoadLevel(s_Map);
+        LoadLevel(s_Map, m_LoadStart);
     }
 }
 
@@ -264,7 +282,7 @@ void Versus::DrawMenuWindow() {
                 ImGui::Spacing();
             }
             if (ImGui::Button("Leave match", ImVec2(140, 34))) Do([this] { m_Net.SendLeave(); });
-            if (m_Hosting) ImGui::TextDisabled("You're hosting: others connect to this PC's address, port %d.", m_Port);
+            if (m_Hosting) ImGui::TextDisabled("You're hosting: others connect to this " VERSUS_COMPUTER "'s address, port %d.", m_Port);
         }
         else if (m_Net.IsConnected() && s_Me) {
             // Choosing a match.
@@ -307,14 +325,14 @@ void Versus::DrawMenuWindow() {
             ImGui::SameLine();
             ImGui::TextUnformatted("or");
             ImGui::SameLine();
-            if (ImGui::Button("Host on this PC")) Do([this] { HostHere(); });
+            if (ImGui::Button("Host on this " VERSUS_COMPUTER)) Do([this] { HostHere(); });
             if (m_HostFailed) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "Couldn't host: port %d is already in use.", m_Port);
-            if (m_Net.IsConnected()) ImGui::TextDisabled(m_Hosting ? "Hosting on this PC, port %d." : "Connected.", m_Port);
+            if (m_Net.IsConnected()) ImGui::TextDisabled(m_Hosting ? "Hosting on this " VERSUS_COMPUTER ", port %d." : "Connected.", m_Port);
             else if (m_Net.Failures() > 0) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "Can't connect. Check the address, and that both have the same mod version.");
             else if (m_Net.IsRunning()) ImGui::TextDisabled("Connecting...");
         }
         ImGui::Spacing();
-        ImGui::TextDisabled("F5 closes this window.");
+        ImGui::TextDisabled(VERSUS_KEY " closes this window.");
     }
     ImGui::End();
     if (!s_Open) SetMenuOpen(false);
@@ -333,13 +351,13 @@ void Versus::DrawStatus() {
     const ImGuiWindowFlags s_Flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
     if (ImGui::Begin("##VersusStatus", nullptr, s_Flags)) {
-        if (!s_Room.id) ImGui::TextUnformatted("Press F5 for VERSUS");
+        if (!s_Room.id) ImGui::TextUnformatted("Press " VERSUS_KEY " for VERSUS");
         else {
             const uint32_t s_Me = m_MyId;
             const auto o = std::ranges::find_if(s_Room.players, [&](const auto& p) { return p.id != s_Me; });
             if (o == s_Room.players.end()) ImGui::TextUnformatted("VERSUS  waiting for an opponent");
             else ImGui::Text("VERSUS  %s%s", o->name.c_str(), !s_Room.playing ? "" : o->inLevel ? "" : "  (loading)");
-            ImGui::TextDisabled("F5: match menu");
+            ImGui::TextDisabled(VERSUS_KEY ": match menu");
         }
     }
     ImGui::End();

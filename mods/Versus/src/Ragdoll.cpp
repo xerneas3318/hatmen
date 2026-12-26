@@ -64,8 +64,16 @@ float Apply(ZActor* p_Actor, const Frame& p_Frame) {
         const Part& t = p_Frame.parts[i];
         const Part s_Now = At<Part>(p[i], 0x80);
         s_Worst = std::max(s_Worst, std::hypot(t.pos[0] - s_Now.pos[0], t.pos[1] - s_Now.pos[1], t.pos[2] - s_Now.pos[2]));
+#ifdef __APPLE__
+        using SetTransform_t = void (*)(void*, mac::Transform);
+        mac::Transform s_To;
+        static_assert(sizeof(s_To) == sizeof(t));
+        std::memcpy(&s_To, &t, sizeof(t));
+        (*reinterpret_cast<SetTransform_t* const*>(p[i]))[9](p[i], s_To);
+#else
         using SetTransform_t = void (*)(void*, const Part*);
         (*reinterpret_cast<SetTransform_t* const*>(p[i]))[8](p[i], &t);
+#endif
     }
     return s_Worst;
 }
@@ -73,6 +81,12 @@ float Apply(ZActor* p_Actor, const Frame& p_Frame) {
 bool TakeDown(ZActor* p_Actor, EDeathType p_Type, EDeathContext p_Context) {
     // ZActor_KillActor and its knock-out twin only wrap this function, and always say "murder", which makes
     // every witness blame the local player. The call sits at a fixed place inside KillActor.
+#ifdef __APPLE__
+    using TakeDown_t = void (*)(ZActor*, EDeathType, EDeathContext, TEntityRef<IItem>, ZEntityRef, int, bool, EDamageEvent, EDeathBehavior, bool, bool, bool);
+    mac::Engine<TakeDown_t>(kZActor_TakeDown)(p_Actor, p_Type, p_Context, {}, {}, 0, false, EDamageEvent::eDE_UNDEFINED,
+        EDeathBehavior::eDB_NO_IMPACT_ANIM, false, false, false);
+    return true;
+#else
     using TakeDown_t = void (*)(ZActor*, EDeathType, EDeathContext, TEntityRef<IItem>*, void**, int, bool, EDamageEvent, EDeathBehavior, void*, bool, bool);
     static const auto s_Function = []() -> TakeDown_t {
         if (!Functions::ZActor_KillActor->Exists()) return nullptr;
@@ -88,6 +102,7 @@ bool TakeDown(ZActor* p_Actor, EDeathType p_Type, EDeathContext p_Context) {
     s_Function(p_Actor, p_Type, p_Context, &s_Item, &s_SetPiece, 0, false, EDamageEvent::eDE_UNDEFINED,
                EDeathBehavior::eDB_NO_IMPACT_ANIM, nullptr, false, false);
     return true;
+#endif
 }
 
 void Encode(const Frame& p_Frame, std::vector<uint8_t>& p_Out) {
